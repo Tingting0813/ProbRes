@@ -167,6 +167,10 @@ class BaseProcessor:
 
 class ProbResProcessor(BaseProcessor):
     """概率残差处理器 - 原有逻辑"""
+
+    def __init__(self, config: DictConfig, components: Dict[str, Any]):
+        super().__init__(config, components)
+        self.pro_type = "probres"
     
     def train(self, args) -> Dict[str, Any]:
         """ProbRes 训练流程"""
@@ -251,7 +255,7 @@ class ProbResProcessor(BaseProcessor):
         )
         
         # 评估最终结果
-        predict_result = {'final_res': final_res}
+        # predict_result = {'final_res': final_res}
         if args.evaluate:
             logger.info("=" * 50)
             logger.info("Evaluating final predictions...")
@@ -265,19 +269,23 @@ class ProbResProcessor(BaseProcessor):
                 self.mean_model.prediction_length
             )
             logger.info(f"Final model metrics: {our_agg_metrics}")
-            predict_result['our_metrics'] = (our_agg_metrics, our_ts_metrics)
+            # predict_result['our_metrics'] = (our_agg_metrics, our_ts_metrics)
             
             # 保存结果
-            if args.mode == 'predict':
-                logger.info("Mean Model metrics: ReCalculate...")
-                mean_agg_metrics, mean_ts_metrics = self.evaluator.evaluate_predictions(
-                    mean_forecasts, tss
-                )
-                predict_result['mean_metrics'] = (mean_agg_metrics, mean_ts_metrics)
+            # if args.mode == 'predict':
+            logger.info("Mean Model metrics: ReCalculate...")
+            mean_agg_metrics, mean_ts_metrics = self.evaluator.evaluate_predictions(
+                mean_forecasts, tss
+            )
+                # predict_result['mean_metrics'] = (mean_agg_metrics, mean_ts_metrics)
             
             if self.path_manager:
                 self.path_manager.save_experiment_results(
-                    **predict_result, 
+                    exp_dir=self.path_manager.exp_base_dir,
+                    mean_metrics=mean_agg_metrics,
+                    mean_ts_metrics=mean_ts_metrics,
+                    final_metrics=our_agg_metrics,
+                    final_ts_metrics=our_ts_metrics,
                     config=self.config
                 )
         
@@ -286,7 +294,7 @@ class ProbResProcessor(BaseProcessor):
             logger.info("Visualizing final predictions...")
             self._visualize_final_forecast(final_res)
         
-        return predict_result
+        # return predict_result
     
     def _visualize_mean_model(self, forecasts, tss):
         """可视化Mean Model预测"""
@@ -350,6 +358,10 @@ class ProbResProcessor(BaseProcessor):
 
 class QuantileProcessor(BaseProcessor):
     """分位数处理器 - 待实现"""
+
+    def __init__(self, config: DictConfig, components: Dict[str, Any]):
+        super().__init__(config, components)
+        self.pro_type = "quantile"
     
     def train(self, args) -> Dict[str, Any]:
         """Quantile 训练流程"""

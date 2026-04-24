@@ -75,7 +75,7 @@ def main(args):
     config_manager = ConfigManager(config, args)
     
     # 初始化路径管理器（这里假设你有这个）
-    path_manager = PathManager(pro_type=args.pro_type)  # ← 关键改动
+    path_manager = PathManager(prob_type=args.pro_type)  # ← 关键改动
     
     config, exp_dir, path_manager = config_manager.load_and_prepare_config(path_manager)
     # =====================================
@@ -278,7 +278,7 @@ if __name__ == "__main__":
                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
                        help="Logging level")
     # 方法相关配置
-    parser.add_argument("--prob-type", type=str, default=None,
+    parser.add_argument("--prob-type", type=str, default="probres", required=True, dest="pro_type",
                        choices=["probres", "quantile"],
                        help="Processing type: probres (probability residuals) or quantile")
     

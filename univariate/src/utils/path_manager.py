@@ -14,15 +14,37 @@ from omegaconf import OmegaConf, DictConfig
 
 
 class PathManager:
-    """路径管理器"""
+    """
+    初始化路径管理器
     
-    def __init__(self, base_dir: str = "."):
+    Args:
+        base_dir: 基础目录（项目根目录）
+        pro_type: 处理类型 ('probres' 或 'quantile')
+    """
+    
+    def __init__(self, base_dir: str = ".", prob_type: str = "probres"):
         self.base_dir = Path(base_dir)
+        self.pro_type = prob_type
+
         self.res_dir = self.base_dir / "res"
-        self.res_dir.mkdir(exist_ok=True)
+        self.res_dir.mkdir(parents=True, exist_ok=True)
+
+        # 全局结果文件 - 放在项目根目录下
+        if prob_type == "quantile":
+            self.global_metrics_file = self.res_dir / "quantile_metrics.json"
+        else:  # probres
+            self.global_metrics_file = self.res_dir / "final_metrics.json"
         
-        # 全局结果文件
-        self.global_metrics_file = self.res_dir / "final_metrics.json"
+        # # 全局结果文件
+        # self.global_metrics_file = self.res_dir / "final_metrics.json"
+
+        # 实验结果子目录 - 根据pro_type分别放置在res下
+        if prob_type == "quantile":
+            self.exp_base_dir = self.res_dir / "quantile"
+        else:  # probres
+            self.exp_base_dir = self.res_dir
+        
+        self.exp_base_dir.mkdir(parents=True, exist_ok=True)
         
     def create_experiment_dir(self, config: DictConfig) -> Path:
         """
@@ -36,7 +58,6 @@ class PathManager:
         """
         # 提取配置
         mean_model = config.mean_model
-        log_model = config.log_model
         dataset = config.dataset
         dataset_name = dataset.name
 
@@ -44,16 +65,21 @@ class PathManager:
             dataset_tag = f"{dataset_name}_{dataset.seed}"
         else:
             dataset_tag = dataset_name
+
+
+
         mean_name = f"{mean_model.model_type}_{mean_model.context_length}_{mean_model.prediction_length}"
         mean_train_epoch = mean_model.max_epochs
-        log_name = f"log_{log_model.context_length}_{log_model.prediction_length}"
-        log_train_epoch = log_model.max_epochs
+
+        # 根据pro_type构建实验目录名
+        if self.pro_type == "probres":
+            log_model = config.log_model
+            log_name = f"log_{log_model.context_length}_{log_model.prediction_length}"
+            log_train_epoch = log_model.max_epochs
+            exp_name = f"{dataset_tag}_{mean_name}_{log_name}_{mean_train_epoch}_{log_train_epoch}"
+        else:  # quantile
+            exp_name = f"{dataset_tag}_{mean_name}_{mean_train_epoch}"
         
-        # # 时间戳
-        # timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        
-        # 实验目录名
-        exp_name = f"{dataset_tag}_{mean_name}_{log_name}_{mean_train_epoch}_{log_train_epoch}"
         exp_dir = self.res_dir / exp_name
         
         # 创建目录结构
@@ -81,14 +107,24 @@ class PathManager:
         Args:
             exp_dir: 实验目录
             mean_metrics: Mean model的评估指标
-            final_metrics: 最终模型的评估指标
+            mean_ts_metrics: Mean model的时间序列指标
+            final_metrics: 最终模型的评估指标（probres特有）
+            final_ts_metrics: 最终模型的时间序列指标（probres特有）
             config: 实验配置（可选）
         """
         # 组合结果
-        results = {
-            "mean_model_results": filter_metrics(mean_metrics, mean_ts_metrics),
-            "final_model_results": filter_metrics(final_metrics, final_ts_metrics),
-        }
+        if self.pro_type == "probres":
+            # probres保持原有逻辑
+            results = {
+                "mean_model_results": filter_metrics(mean_metrics, mean_ts_metrics),
+                "final_model_results": filter_metrics(final_metrics, final_ts_metrics),
+            }
+        else:  # quantile
+            # quantile只有mean_model结果
+            results = {
+                "mean_model_results": filter_metrics(mean_metrics, mean_ts_metrics),
+            }
+        
         print("+++++++++++++++++")
         print(results)
         print("+++++++++++++++++")
@@ -122,17 +158,31 @@ class PathManager:
         # 构建记录
         record = {
             "timestamp": datetime.now().isoformat(),
-            "mean_model_results": results.get("mean_model_results", {}),
-            "final_model_results": results.get("final_model_results", {}),
+            "pro_type": self.pro_type,
+            # "mean_model_results": results.get("mean_model_results", {}),
+            # "final_model_results": results.get("final_model_results", {}),
         }
         
-        # 添加关键配置信息
-        if config:
-            record["config_summary"] = {
-                "mean_model_type": config['mean_model']['model_type'],
-                "mean_config": f"{config['mean_model']['context_length']}-{config['mean_model']['prediction_length']}",
-                "log_config": f"{config['log_model']['context_length']}-{config['log_model']['prediction_length']}"
-            }
+        if self.pro_type == "probres":
+            record["mean_model_results"] = results.get("mean_model_results", {})
+            record["final_model_results"] = results.get("final_model_results", {})
+            
+            # 添加关键配置信息
+            if config:
+                record["config_summary"] = {
+                    "mean_model_type": config['mean_model']['model_type'],
+                    "mean_config": f"{config['mean_model']['context_length']}-{config['mean_model']['prediction_length']}",
+                    "log_config": f"{config['log_model']['context_length']}-{config['log_model']['prediction_length']}"
+                }
+        else:  # quantile
+            record["mean_model_results"] = results.get("mean_model_results", {})
+            
+            # 添加关键配置信息
+            if config:
+                record["config_summary"] = {
+                    "mean_model_type": config['mean_model']['model_type'],
+                    "mean_config": f"{config['mean_model']['context_length']}-{config['mean_model']['prediction_length']}",
+                }
         
         all_results[exp_name] = record
         
@@ -150,28 +200,6 @@ class PathManager:
     def list_experiments(self) -> list:
         """列出所有实验"""
         return [d.name for d in self.res_dir.iterdir() if d.is_dir()]
-
-
-# 使用示例
-def setup_experiment_paths(config: Dict[str, Any]) -> Dict[str, str]:
-    """
-    设置实验路径
-    
-    Args:
-        config: 配置字典
-        
-    Returns:
-        更新后的路径配置
-    """
-    path_manager = PathManager()
-    exp_dir = path_manager.create_experiment_dir(config)
-    
-    # 更新配置中的路径
-    paths = {
-        'results_dir': str(exp_dir),
-        'models_dir': str(exp_dir / "models"),
-        'predictions_dir': str(exp_dir / "predictions"),
-        'plots_dir': str(exp_dir / "plots")
-    }
-    
-    return paths
+    def get_global_metrics_file(self) -> Path:
+        """获取全局指标文件路径"""
+        return self.global_metrics_file

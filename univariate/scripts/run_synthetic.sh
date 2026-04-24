@@ -13,5 +13,6 @@ for seed in 2025; do
     
     python ../main.py \
         --config ../config/synthetic/garch11_deepAR.yaml \
-        --seed $seed 
+        --seed $seed \
+        --prob-type "probres"
 done
