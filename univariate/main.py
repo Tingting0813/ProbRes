@@ -7,6 +7,7 @@ import argparse
 import logging
 import warnings
 import numpy as np
+from pathlib import Path
 
 import pandas as pd
 from gluonts.model.predictor import Predictor
@@ -35,30 +36,39 @@ def load_config(config_path: str) -> DictConfig:
     return cfg
 
 
-def initialize_components(config):
-    """初始化所有组件"""
+def initialize_components(config, exp_dir):
+    pro_type = config.pro_type
     logger = logging.getLogger(__name__)
-    logger.info("Initializing components...")
-    
+    logger.info(f"Initializing components for pro_type='{pro_type}'...")
+
+    # 所有模式公共组件
     data_loader = DataLoader(config)
-    mean_model = MeanModel(config)
-    log_model = LogModel(config)
-    trainer = Trainer(config, data_loader, mean_model, log_model)
-    evaluator = ModelEvaluator(config)
-    
-    # 加载数据
-    logger.info("Loading dataset...")
+    mean_model  = MeanModel(config)
+    evaluator   = ModelEvaluator(config)
+
     data_loader.load_dataset()
-    dataset_info = data_loader.get_dataset_info()
-    logger.info(f"Dataset info: {dataset_info}")
-    
-    return {
+    logger.info(f"Dataset info: {data_loader.get_dataset_info()}")
+
+    components = {
         'data_loader': data_loader,
-        'mean_model': mean_model,
-        'log_model': log_model,
-        'trainer': trainer,
-        'evaluator': evaluator,
+        'mean_model':  mean_model,
+        'evaluator':   evaluator,
+        'exp_dir' : exp_dir,
+        'log_model':   None,  # quantile 模式不需要
+        'trainer':     None,  # quantile 模式不需要
     }
+
+    if pro_type == 'probres':
+        logger.info("Initializing LogModel and Trainer for probres mode...")
+        log_model = LogModel(config)
+        trainer   = Trainer(config, data_loader, mean_model, log_model)
+        components['log_model'] = log_model
+        components['trainer']   = trainer
+
+    # quantile 模式：QuantileTrainer 在 QuantileProcessor.__init__ 内部创建
+    # 不需要在此处初始化任何额外组件
+
+    return components
 
 def main(args):
     """主函数"""
@@ -75,13 +85,17 @@ def main(args):
     config_manager = ConfigManager(config, args)
     
     # 初始化路径管理器（这里假设你有这个）
-    path_manager = PathManager(prob_type=args.pro_type)  # ← 关键改动
+    project_root = Path(__file__).resolve().parent
+    path_manager = PathManager(base_dir=project_root, prob_type=args.pro_type) 
     
     config, exp_dir, path_manager = config_manager.load_and_prepare_config(path_manager)
+    logger.info(f"wangme config {config}")
+    logger.info(f"wangme exp_dir {exp_dir}")
+    # logger.info("wangme config {config}")
     # =====================================
     
     # 初始化组件
-    components = initialize_components(config)
+    components = initialize_components(config, exp_dir)
     components['path_manager'] = path_manager
     
     # 根据pro_type获取相应的处理器
@@ -99,162 +113,6 @@ def main(args):
     logger.info("=" * 50)
     logger.info("Process completed successfully!")
 
-
-
-# def main(args):
-#     """主函数"""
-#     # 设置日志
-#     setup_logging(args.log_level)
-#     logger = logging.getLogger(__name__)
-
-#     warnings.filterwarnings("ignore", category=FutureWarning)
-#     warnings.filterwarnings("ignore", category=UserWarning)
-#     # ===================配置================
-#     # 加载配置
-#     config = load_config(args.config)
-#     logger.info(f"Loading config: {args}")
-#     # 处理参数覆盖
-#     config = handle_config_overrides(config, args, logger)
-#     # 处理实验路径
-#     config, exp_dir, path_manager = handle_experiment_paths(config, logger)
-#     # 打印最终配置
-#     log_final_config(config, logger)
-#     # =====================================
-
-#     # 初始化组件
-#     logger.info("Initializing components...")
-#     data_loader = DataLoader(config)
-#     mean_model = MeanModel(config)
-#     log_model = LogModel(config)
-#     trainer = Trainer(config, data_loader, mean_model, log_model)
-#     evaluator = ModelEvaluator(config)
-    
-#     # 加载数据
-#     logger.info("Loading dataset...")
-#     data_loader.load_dataset()
-#     dataset_info = data_loader.get_dataset_info()
-#     logger.info(f"Dataset info: {dataset_info}")
-    
-#     if args.mode == 'train' or args.mode == 'all':
-#         # 训练Mean Model
-#         logger.info("=" * 50)
-#         logger.info("Training Mean Model...")
-#         trainer.train_mean_model(force_retrain=args.force_retrain)
-    
-#         # 评估Mean Model
-#         if args.evaluate:
-#             logger.info("Evaluating Mean Model...")
-#             forecasts, tss = mean_model.predict(data_loader.test_data, num_samples=config['sampling']['num_samples'])
-#             mean_agg_metrics, mean_ts_metrics = evaluator.evaluate_predictions(forecasts, tss)
-#             # mean_extra_metrics = evaluate_quantiles(
-#             #     forecasts,
-#             #     tss,
-#             #     prediction_length=mean_model.prediction_length,
-#             # )
-#             logger.info(f"Mean Model metrics: {mean_agg_metrics}")
-#             # logger.info(f"Mean mean_extra_metrics metrics: {mean_extra_metrics}")
-            
-#             # 可视化
-#             if args.visualize:
-#                 evaluator.plot_prediction(
-#                     forecasts, tss, 
-#                     series_idx=0,
-#                     save_path=os.path.join(config['paths']['plots_dir'], 'mean_model_prediction.png')
-#                 )
-            
-#         # 生成Mean Model预测（用于Log Model训练）
-#         logger.info("Generating mean model predictions for log model training...")
-#         mean_predictions = trainer.generate_mean_predictions()
-        
-#         # 准备Log Model数据
-#         logger.info("Preparing log model data...")
-#         loss_dataset = trainer.prepare_log_model_data(mean_predictions)
-        
-#         # 训练Log Model
-#         logger.info("=" * 50)
-#         logger.info("Training Log Model...")
-#         trainer.train_log_model(loss_dataset, force_retrain=args.force_retrain)
-          
-#         # 生成Log Model预测
-#         logger.info("Generating log model predictions...")
-#         log_predictions_df = log_model.predict_log_values(loss_dataset)
-    
-#         # 计算yita值
-#         logger.info("Calculating yita values...")
-#         mean_data_df = pd.read_csv(
-#             os.path.join(config['paths']['results_dir'], 
-#                         f"{config['dataset']['name']}_log_mse_losses.csv")
-#         )
-#         yita_df = log_model.calculate_yita(mean_data_df, log_predictions_df)
-        
-#         # 可视化ACF
-#         if args.visualize and config['dataset']['name'] not in ['etth1', 'etth2'] and "synthetic" not in config.dataset.name:
-#             logger.info("Plotting ACF...")
-#             evaluator.plot_acf(
-#                 mean_data_df,
-#                 save_path=os.path.join(config['paths']['plots_dir'], 'acf_plot.png')
-#             )
-    
-#     if args.mode == 'predict' or args.mode == 'all':
-#         # 确保模型已加载
-#         logger.info("=" * 50)
-#         logger.info("Loading models for prediction...")
-
-#         if mean_model.predictor is None:
-#             mean_model.load_predictor()
-#         if log_model.predictor is None:
-#             log_model.load_predictor()
-        
-        
-#         # 重采样
-#         logger.info("Resampling yita values...")
-#         yita_save_path=os.path.join(config['paths']['results_dir'],
-#                             f"all_yita_array_{log_model.context_length}_{log_model.prediction_length}_{log_model.max_epochs}.csv")
-#         all_samples = trainer.resample_yita(yita_save_path)
-        
-#         # 执行滚动预测
-#         logger.info("Performing rolling forecast...")
-#         final_res = trainer.rolling_forecast(all_samples, force_reforcast=args.reforcast)
-        
-#         # 评估最终结果
-#         if args.evaluate:
-#             logger.info("=" * 50)
-#             logger.info("Evaluating final predictions...")
-#             mean_forecasts, tss = mean_model.predict(data_loader.test_data, num_samples=config['sampling']['num_samples'])
-#             our_agg_metrics, our_ts_metrics = evaluator.evaluate_sample_forecast(
-#                 final_res, 
-#                 tss,
-#                 mean_model.prediction_length
-#             )
-#             # extra_metrics = evaluate_quantiles(
-#             #     final_res,
-#             #     tss,
-#             #     prediction_length=mean_model.prediction_length,
-#             # )
-
-#             logger.info(f"Final model metrics: {our_agg_metrics}")
-#             # logger.info(f"Final extra metrics: {extra_metrics}")
-            
-
-#             # 保存结果到实验目录和全局文件
-#             if args.mode == 'predict':
-#                 logger.info(f"Mean Model metrics: ReCalculate...")
-#                 mean_agg_metrics, mean_ts_metrics = evaluator.evaluate_predictions(mean_forecasts, tss)
-#             path_manager.save_experiment_results(exp_dir, mean_agg_metrics, mean_ts_metrics, our_agg_metrics, our_ts_metrics, config)
-        
-#         # 可视化最终结果
-#         if args.visualize:
-#             logger.info("Visualizing final predictions...")
-#             evaluator.plot_final_forecast(
-#                 final_res,
-#                 data_loader.test_data,
-#                 series_idx=args.series_idx,
-#                 prediction_length=mean_model.prediction_length,
-#                 save_path=os.path.join(config['paths']['plots_dir'], 'final_forecast.png')
-#             )
-        
-#     logger.info("=" * 50)
-#     logger.info("Process completed successfully!")
 
 if __name__ == "__main__":
     
@@ -278,7 +136,7 @@ if __name__ == "__main__":
                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
                        help="Logging level")
     # 方法相关配置
-    parser.add_argument("--prob-type", type=str, default="probres", required=True, dest="pro_type",
+    parser.add_argument("--pro-type", type=str, default="probres", required=True, dest="pro_type",
                        choices=["probres", "quantile"],
                        help="Processing type: probres (probability residuals) or quantile")
     

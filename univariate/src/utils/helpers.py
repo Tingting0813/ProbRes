@@ -4,6 +4,7 @@
 import os
 import json
 import pickle
+import re
 import numpy as np
 import pandas as pd
 from typing import Any, Dict, List, Optional
@@ -250,36 +251,31 @@ def set_random_seed(seed: int = 42) -> None:
     
     logger.info(f"Random seed set to {seed}")
 
-def filter_metrics(metrics, ts_metrics, select={"MAE_Coverage", "mean_wQuantileLoss", "MSIS","Coverage[0.9]", "MSE", "RMSE","NRMSE", "ND", "PI90_width", "PI90_coverage", "PI95_width", "PI95_coverage"}):
+def filter_metrics(metrics, ts_metrics, select={"MAE_Coverage", "mean_wQuantileLoss", "MSIS","Coverage[0.9]", "MSE", "RMSE","NRMSE", "ND"}):
     res = {}
+    # 1. 处理选定的基础指标
     for m in select:
+        if m not in metrics:
+            continue  # Skip if metric doesn't exist
         if m == "Coverage[0.9]":
             res["Coverage Diff"] = np.abs(metrics[m].item() - 0.9)
         res[m] = metrics[m].item()
-    return res
-
-
-# def empirical_coverage(actual, lower, upper):
-#     inside = ((actual >= lower) & (actual <= upper)).mean()
-#     return float(inside)
-
-# def average_interval_width(lower, upper):
-#     return float(np.mean(upper - lower))
     
-# def evaluate_quantiles(forecasts, tss, prediction_length=48):
-#     coverages = []
-#     widths = []
-
-#     for fcst, ts in zip(forecasts, tss):
-#         actual = ts.values[-prediction_length:]
-#         q10 = fcst.quantile(0.1)
-#         q50 = fcst.quantile(0.5)
-#         q90 = fcst.quantile(0.9)
-
-#         coverages.append(empirical_coverage(actual, q10, q90))
-#         widths.append(average_interval_width(q10, q90))
-
-#     return {
-#         "coverage_80": np.mean(coverages),
-#         "avg_width_80": np.mean(widths),
-#     }
+    # 2. 匹配 PI*_width 和 PI*_coverage
+    pi_pattern = re.compile(r'PI(\d+)_(width|coverage)')
+    for m, v in metrics.items():
+        match = pi_pattern.match(m)
+        if not match:
+            continue
+        
+        val = v.item()
+        res[m] = val
+        
+        # 如果是 coverage，计算差值
+        if match.group(2) == "coverage":
+            level = int(match.group(1))  # 例如 90
+            target = level / 100.0
+            
+            diff_name = f"PI{level}_diff_coverage"
+            res[diff_name] = np.abs(val - target)
+    return res

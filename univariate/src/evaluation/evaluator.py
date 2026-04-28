@@ -26,7 +26,7 @@ class ModelEvaluator:
             config: 配置字典
         """
         self.config = config
-        self.evaluator = Evaluator(pi_levels=[0.9, 0.95])
+        self.evaluator = Evaluator(pi_levels=[0.8, 0.9])
         
     def evaluate_predictions(self, forecasts: List, tss: List, 
                            num_series: Optional[int] = None) -> Tuple[Dict, pd.DataFrame]:

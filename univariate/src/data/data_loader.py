@@ -9,6 +9,7 @@ from gluonts.dataset.repository import get_dataset
 from gluonts.dataset.util import to_pandas
 from gluonts.dataset.common import Dataset, MetaData, ListDataset
 from .synthetic_data import SyntheticDataset
+from .sp500_data import SP500Dataset
 import logging
 from pandas import Period
 from pathlib import Path
@@ -177,6 +178,19 @@ class DataLoader:
 
 
             self.dataset = SyntheticDataset(self.config)
+            self.train_data = list(self.dataset.train)
+            self.test_data = list(self.dataset.test)
+        
+        elif "sp500" in self.dataset_name:
+
+            RAW_DIR       = Path(self.config.paths.dataset_path) / "individual_stocks_5yr"
+            PROCESSED_DIR = Path(self.config.paths.dataset_path) / "preprocess_sp500"
+
+            self.dataset = SP500Dataset(
+                config        = self.config,
+                raw_dir       = RAW_DIR,
+                processed_dir = PROCESSED_DIR,
+            )
             self.train_data = list(self.dataset.train)
             self.test_data = list(self.dataset.test)
          

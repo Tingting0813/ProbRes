@@ -26,6 +26,7 @@ class PathManager:
         self.base_dir = Path(base_dir)
         self.pro_type = prob_type
 
+
         self.res_dir = self.base_dir / "res"
         self.res_dir.mkdir(parents=True, exist_ok=True)
 
@@ -40,11 +41,11 @@ class PathManager:
 
         # 实验结果子目录 - 根据pro_type分别放置在res下
         if prob_type == "quantile":
-            self.exp_base_dir = self.res_dir / "quantile"
+            self.res_dir = self.res_dir / "quantile"
         else:  # probres
-            self.exp_base_dir = self.res_dir
+            self.res_dir = self.res_dir
         
-        self.exp_base_dir.mkdir(parents=True, exist_ok=True)
+        self.res_dir.mkdir(parents=True, exist_ok=True)
         
     def create_experiment_dir(self, config: DictConfig) -> Path:
         """
@@ -63,6 +64,12 @@ class PathManager:
 
         if dataset_name.startswith("synthetic"):
             dataset_tag = f"{dataset_name}_{dataset.seed}"
+        elif dataset_name.startswith("sp500"):
+            if dataset.get("split", None) is None:
+                split_style = "last"
+            else:
+                split_style = f"split_{int(dataset.split.train_ratio*100)}"
+            dataset_tag = f"{dataset_name}_{dataset.type}_{split_style}"
         else:
             dataset_tag = dataset_name
 

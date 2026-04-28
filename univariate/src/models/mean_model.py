@@ -13,6 +13,7 @@ from gluonts.torch.model.d_linear import DLinearEstimator
 from gluonts.torch.model.timemixer import TimeMixerEstimator
 from gluonts.torch import DeepAREstimator
 from gluonts.dataset.common import ListDataset
+from gluonts.torch.distributions import QuantileOutput
 from pandas.tseries.offsets import BDay
 from tqdm import tqdm
 import logging
@@ -43,36 +44,46 @@ class MeanModel:
         self.model_name = f'mean_{self.model_type}_{self.context_length}_{self.prediction_length}_{self.max_epochs}'
         self.model_path = os.path.join(config['paths']['models_dir'], self.model_name)
         logger.info(f'wangme test {self.model_name} and {self.model_path}')
+
+    def _get_distr_output(self):
+        """根据 pro_type 返回对应的分布输出"""
+        pro_type = self.config.get('pro_type', 'probres')
+        if pro_type == 'quantile':
+            quantiles = [0.1, 0.3, 0.5, 0.7, 0.9]
+            return QuantileOutput(quantiles=quantiles)
+        else:
+            # probres 模式保持原有默认行为（StudentTOutput / NormalOutput 等）
+            return None   # None 表示使用 Estimator 默认值
+
         
     def _create_estimator(self):
         """创建估计器"""
+        """构建 Estimator，quantile 模式注入 QuantileOutput"""
+        distr_output = self._get_distr_output()
+
+        common_kwargs = dict(
+            prediction_length = self.prediction_length,
+            context_length    = self.context_length,
+            trainer_kwargs    = {"max_epochs": self.max_epochs},
+        )
+        # 只有 quantile 模式才传入 distr_output
+        if distr_output is not None:
+            common_kwargs['distr_output'] = distr_output
+
         if self.model_type == 'PatchTST':
             return PatchTSTEstimator(
-                context_length=self.context_length,
-                prediction_length=self.prediction_length,
-                trainer_kwargs={"max_epochs": self.max_epochs},
+                **common_kwargs,
                 patch_len=self.mean_config.get('patch_len', 16)
             )
         elif self.model_type == 'DLinear':
-            return DLinearEstimator(
-                prediction_length=self.prediction_length,
-                context_length=self.context_length,
-                trainer_kwargs={"max_epochs": self.max_epochs}
-            )
+            return DLinearEstimator(**common_kwargs)
         elif self.model_type == 'DeepAR':
             return DeepAREstimator(
-                prediction_length=self.prediction_length,
-                freq=self.freq,
-                context_length=self.context_length,
-                trainer_kwargs={"max_epochs": self.max_epochs}
+                **common_kwargs,
+                freq=self.freq
             )
         elif self.model_type == 'TimeMixer':
-            return TimeMixerEstimator(
-                prediction_length=self.prediction_length,
-                # freq=self.freq,
-                context_length=self.context_length,
-                trainer_kwargs={"max_epochs": self.max_epochs}
-            )
+            return TimeMixerEstimator(**common_kwargs)
         else:
             raise ValueError(f"Unknown model type: {self.model_type}")
     

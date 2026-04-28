@@ -12,8 +12,9 @@ class ConfigManager:
     """统一管理配置逻辑"""
     
     def __init__(self, config: DictConfig, args):
-        self.config = config
         self.args = args
+        self.config = handle_config_overrides(config, self.args, logger)
+        
         
     def load_and_prepare_config(self, path_manager) -> Tuple[DictConfig, str, Any]:
         """
@@ -26,12 +27,12 @@ class ConfigManager:
         """
         logger.info(f"Loading config: {self.args}")
         
-        # 处理参数覆盖
-        self.config = handle_config_overrides(self.config, self.args, logger)
+        # # 处理参数覆盖
+        # self.config = 
         
         # 处理实验路径
         self.config, exp_dir, path_manager = handle_experiment_paths(
-            self.config, logger
+            self.config, logger, path_manager=path_manager
         )
         
         # 打印最终配置
@@ -83,15 +84,16 @@ def log_final_config(config, logger):
     logger.info("Final Configuration:")
     logger.info(OmegaConf.to_yaml(config))
 
-def handle_experiment_paths(config, logger=None):
+def handle_experiment_paths(config, logger, path_manager):
     """创建实验目录并更新配置中的路径信息"""
     # 创建路径管理器
     project_root = Path(__file__).resolve().parent
-    path_manager = PathManager(base_dir=project_root)
+    # path_manager = PathManager(base_dir=project_root, prob_type=config.pro_type)
     # path_manager = PathManager()
 
     # 为这次实验创建目录
     exp_dir = path_manager.create_experiment_dir(config)
+    print(f"wwwww. {exp_dir}")
 
     # 更新配置中的路径
     config.paths = OmegaConf.create({
@@ -104,18 +106,14 @@ def handle_experiment_paths(config, logger=None):
     # 如果是synthetic data，给出保存dataset的数据集
     if "synthetic" in config.dataset.name:
         config.paths.dataset_path = str(project_root / "dataset" / "synthetic")
+    elif "sp500" in config.dataset.name:
+        config.paths.dataset_path = str(project_root / "dataset")
 
 
     if logger:
         logger.info(f"Experiment directory: {exp_dir}")
 
     return config, exp_dir, path_manager
-
-
-
-
-
-
 
 
 
@@ -155,6 +153,7 @@ class BaseProcessor:
         self.trainer = components['trainer']
         self.evaluator = components['evaluator']
         self.path_manager = components.get('path_manager')
+        self.exp_dir = components.get('exp_dir')
         
     def train(self, args) -> Dict[str, Any]:
         """训练流程 - 子类实现"""
@@ -281,7 +280,7 @@ class ProbResProcessor(BaseProcessor):
             
             if self.path_manager:
                 self.path_manager.save_experiment_results(
-                    exp_dir=self.path_manager.exp_base_dir,
+                    exp_dir=Path(self.exp_dir),
                     mean_metrics=mean_agg_metrics,
                     mean_ts_metrics=mean_ts_metrics,
                     final_metrics=our_agg_metrics,
@@ -362,23 +361,57 @@ class QuantileProcessor(BaseProcessor):
     def __init__(self, config: DictConfig, components: Dict[str, Any]):
         super().__init__(config, components)
         self.pro_type = "quantile"
+        # 直接在此处构建 QuantileTrainer，不污染公共 components
+        from src.training.quantile_trainer import QuantileTrainer
+        self.quantile_trainer = QuantileTrainer(
+            config,
+            self.data_loader,
+            self.mean_model,
+            self.evaluator
+        )
     
     def train(self, args) -> Dict[str, Any]:
         """Quantile 训练流程"""
         logger.info("=" * 50)
         logger.info("[Quantile] Starting training...")
         
-        # TODO: 实现quantile训练逻辑
-        logger.warning("Quantile training not yet implemented")
-        
+        self.quantile_trainer.train_mean_model(force_retrain=args.force_retrain)
+
+        train_result = {}
+        if args.evaluate:
+            forecasts, tss = self.quantile_trainer.predict()
+            train_result['forecasts'] = forecasts
+            train_result['tss'] = tss
         return {}
+        
     
     def predict(self, args, train_result: Dict[str, Any]) -> Dict[str, Any]:
-        """Quantile 预测流程"""
         logger.info("=" * 50)
         logger.info("[Quantile] Starting prediction...")
-        
-        # TODO: 实现quantile预测逻辑
-        logger.warning("Quantile prediction not yet implemented")
-        
-        return {}
+
+        # 复用 train 阶段的预测，避免重复推理
+        if train_result and 'forecasts' in train_result:
+            forecasts = train_result['forecasts']
+            tss = train_result['tss']
+            logger.info("[Quantile] Reusing forecasts from training stage.")
+        else:
+            forecasts, tss = self.quantile_trainer.predict()
+
+        predict_result = {}
+        if args.evaluate:
+            agg_metrics, ts_metrics = self.quantile_trainer.evaluate(forecasts, tss)
+            predict_result['agg_metrics'] = agg_metrics
+            predict_result['ts_metrics'] = ts_metrics
+            logger.info(f"[Quantile] agg_metrics: {agg_metrics}")
+
+            if self.path_manager:
+                self.path_manager.save_experiment_results(
+                    exp_dir=Path(self.exp_dir),
+                    mean_metrics=agg_metrics,
+                    mean_ts_metrics=ts_metrics,
+                    final_metrics=None,
+                    final_ts_metrics=None,
+                    config=self.config
+                )
+
+        return predict_result
