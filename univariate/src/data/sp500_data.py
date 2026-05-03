@@ -247,11 +247,7 @@ class SP500Dataset(Dataset):
                 need_preprocess = True
             else:
                 # 目录存在，但检查是否为空
-                existing_files = (
-                    list(category_dir.glob("*_data.csv"))
-                    if self.gics_name != "ALL"
-                    else [category_dir / "all_stocks.csv"]
-                )
+                existing_files = list(category_dir.glob("*_data.csv"))
                 valid_files = [f for f in existing_files if f.exists()]
                 if len(valid_files) == 0:
                     logger.info(
@@ -300,14 +296,7 @@ class SP500Dataset(Dataset):
                 f"请检查原始数据中是否包含 '{self.gics_name}' 类别的股票。"
             )
 
-        if self.gics_name == "ALL":
-            csv_files = [category_dir / "all_stocks.csv"]
-            if not csv_files[0].exists():
-                raise FileNotFoundError(
-                    f"找不到 ALL 合并文件: {csv_files[0]}"
-                )
-        else:
-            csv_files = sorted(category_dir.glob("*_data.csv"))
+        csv_files = sorted(category_dir.glob("*_data.csv"))
 
         if len(csv_files) == 0:
             raise FileNotFoundError(

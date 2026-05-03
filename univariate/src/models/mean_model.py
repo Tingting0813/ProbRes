@@ -49,7 +49,15 @@ class MeanModel:
         """根据 pro_type 返回对应的分布输出"""
         pro_type = self.config.get('pro_type', 'probres')
         if pro_type == 'quantile':
-            quantiles = [0.1, 0.3, 0.5, 0.7, 0.9]
+            q_lag = self.config.get('quantile', 0.2)
+            if q_lag == 0.1:
+                quantiles = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+            elif q_lag == 0.2:
+                quantiles = [0.1, 0.3, 0.5, 0.7, 0.9]
+            elif q_lag == 0.4:
+                quantiles = [0.1, 0.5, 0.9]
+            else:
+                ValueError(f"Invalid quantile: {q_lag} try to add more quantiles here")
             return QuantileOutput(quantiles=quantiles)
         else:
             # probres 模式保持原有默认行为（StudentTOutput / NormalOutput 等）

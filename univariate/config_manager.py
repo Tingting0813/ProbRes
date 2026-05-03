@@ -1,8 +1,11 @@
 """配置管理和流程控制模块"""
 import logging
+import pandas as pd
+import os
 from pathlib import Path
 from typing import Dict, Tuple, Any
 from omegaconf import OmegaConf, DictConfig
+
 from src.utils.path_manager import PathManager
 
 logger = logging.getLogger(__name__)
@@ -74,6 +77,12 @@ def handle_config_overrides(config, args, logger=None):
         if logger:
             logger.info(f"Override dataset.seed to {args.seed}")
 
+    if args.quantile is not None and args.pro_type == 'quantile':
+        config.quantile = args.quantile
+        if logger:
+            logger.info(f"Override quantile to {args.quantile}")
+            
+
 
     return config
 
@@ -138,6 +147,8 @@ class ProcessTypeFactory:
             return ProbResProcessor(config, components)
         elif pro_type == "quantile":
             return QuantileProcessor(config, components)
+        elif pro_type == "bootstrap":          # ++ 新增
+            return BootstrapProcessor(config, components)
         else:
             raise ValueError(f"Unknown pro_type: {pro_type}")
 
@@ -352,6 +363,174 @@ class ProbResProcessor(BaseProcessor):
                 self.config['paths']['plots_dir'],
                 'final_forecast.png'
             )
+        )
+
+# ============================================================
+#  Bootstrap 
+# ============================================================
+
+class BootstrapProcessor(BaseProcessor):
+    """Native Bootstrap 处理器"""
+
+    def __init__(self, config: DictConfig, components: Dict[str, Any]):
+        super().__init__(config, components)
+        self.pro_type = "bootstrap"
+
+        # 关键路径：preds_and_true 由 mean model 训练后生成，bootstrap_err 是本流程产物
+        self.preds_and_true_path = os.path.join(
+            self.config['paths']['results_dir'],
+            f"{self.config['dataset']['name']}_log_mse_losses.csv"
+        )
+        self.bootstrap_errs_save_path = os.path.join(
+            self.config['paths']['results_dir'],
+            "bootstrap_err.csv"
+        )
+
+    # ------------------------------------------------------------------
+    # train
+    # ------------------------------------------------------------------
+    def train(self, args) -> Dict[str, Any]:
+        """
+        Bootstrap 训练流程：
+          1. 训练 Mean Model（与 probres 相同）
+          2. 生成 mean predictions（写出 preds_and_true_path）
+          3. 计算 bootstrap 残差并保存
+        """
+        logger.info("=" * 50)
+        logger.info("[Bootstrap] Starting training...")
+
+        # 1. 训练 Mean Model
+        logger.info("Training Mean Model...")
+        self.trainer.train_mean_model(force_retrain=args.force_retrain)
+
+        # 确保 predictor 已加载
+        if self.mean_model.predictor is None:
+            self.mean_model.load_predictor()
+
+        # 2. 生成 mean predictions（同时落盘 preds_and_true_path）
+        logger.info("Generating mean model predictions...")
+        self.trainer.generate_mean_predictions()
+
+        # （可选）评估 Mean Model
+        train_result = {}
+        if args.evaluate:
+            logger.info("Evaluating Mean Model...")
+            forecasts, tss = self.mean_model.predict(
+                self.data_loader.test_data,
+                num_samples=self.config['sampling']['num_samples']
+            )
+            mean_agg_metrics, mean_ts_metrics = self.evaluator.evaluate_predictions(
+                forecasts, tss
+            )
+            logger.info(f"Mean Model metrics: {mean_agg_metrics}")
+            train_result['mean_metrics'] = (mean_agg_metrics, mean_ts_metrics)
+            self.mean_agg_metrics = mean_agg_metrics
+            self.mean_ts_metrics = mean_ts_metrics
+
+        # 3. 计算并保存 bootstrap 残差
+        logger.info("Calculating bootstrap errors...")
+        self._calculate_bootstrap_errs()
+
+        return train_result
+
+    # ------------------------------------------------------------------
+    # predict
+    # ------------------------------------------------------------------
+    def predict(self, args, train_result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Bootstrap 预测流程：
+          1. 加载 bootstrap 残差并 resample
+          2. rolling_forecast_native_bootstrap
+          3. 评估 & 保存结果
+        """
+        logger.info("=" * 50)
+        logger.info("[Bootstrap] Starting prediction...")
+
+        # 确保模型已加载
+        if self.mean_model.predictor is None:
+            self.mean_model.load_predictor()
+
+        # 1. resample bootstrap 残差
+        logger.info("Resampling bootstrap errors...")
+        bootstrap_err_sampling = self.trainer.resample_yita(self.bootstrap_errs_save_path)
+        logger.info(f"Bootstrap error sampling shape: {bootstrap_err_sampling.shape}")
+
+        # 2. rolling forecast（native bootstrap 专用接口）
+        logger.info("Performing bootstrap rolling forecast...")
+        final_res = self.trainer.rolling_forecast_native_bootstrap(
+            bootstrap_err_sampling,
+            force_reforcast=args.reforcast
+        )
+
+        # 3. 评估
+        if args.evaluate:
+            logger.info("=" * 50)
+            logger.info("Evaluating bootstrap predictions...")
+            mean_forecasts, tss = self.mean_model.predict(
+                self.data_loader.test_data,
+                num_samples=self.config['sampling']['num_samples']
+            )
+            our_agg_metrics, our_ts_metrics = self.evaluator.evaluate_sample_forecast(
+                final_res,
+                tss,
+                self.mean_model.prediction_length
+            )
+
+            # 同时计算 Mean Model baseline 指标
+            mean_agg_metrics = self.mean_agg_metrics
+            mean_ts_metrics = self.mean_ts_metrics
+            if mean_agg_metrics is None or mean_ts_metrics is None:
+                logger.info("Mean Model metrics: ReCalculate...")
+                mean_agg_metrics, mean_ts_metrics = self.evaluator.evaluate_predictions(
+                    mean_forecasts, tss
+                )
+
+            # 保存实验结果
+            if self.path_manager:
+                self.path_manager.save_experiment_results(
+                    exp_dir=Path(self.exp_dir),
+                    mean_metrics=mean_agg_metrics,
+                    mean_ts_metrics=mean_ts_metrics,
+                    final_metrics=our_agg_metrics,
+                    final_ts_metrics=our_ts_metrics,
+                    config=self.config
+                )
+
+        return {'final_res': final_res}
+
+    # ------------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------------
+    def _calculate_bootstrap_errs(self) -> None:
+        """
+        从 preds_and_true_path 读取预测值与真值，
+        计算每条序列的残差并追加写入 bootstrap_errs_save_path。
+        若文件已存在则跳过（幂等）。
+        """
+        if os.path.exists(self.bootstrap_errs_save_path):
+            logger.info(
+                f"Bootstrap errors file already exists, skipping: "
+                f"{self.bootstrap_errs_save_path}"
+            )
+            return
+
+        logger.info(f"Reading predictions from: {self.preds_and_true_path}")
+        df = pd.read_csv(self.preds_and_true_path)
+        df["error"] = df["mean_true"] - df["mean_pred"]
+
+        bootstrap_errs = [
+            group["error"].to_numpy(dtype=float)
+            for _, group in df.groupby("series_id", sort=True)
+        ]
+
+        bootstrap_errs_df = pd.DataFrame(bootstrap_errs)
+        bootstrap_errs_df.to_csv(
+            self.bootstrap_errs_save_path,
+            mode='a', index=False, header=False
+        )
+        logger.info(
+            f"Bootstrap errors saved to: {self.bootstrap_errs_save_path} "
+            f"(shape: {bootstrap_errs_df.shape})"
         )
 
 

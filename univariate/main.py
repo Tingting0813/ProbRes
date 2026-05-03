@@ -64,6 +64,11 @@ def initialize_components(config, exp_dir):
         trainer   = Trainer(config, data_loader, mean_model, log_model)
         components['log_model'] = log_model
         components['trainer']   = trainer
+    elif pro_type == 'bootstrap':
+        # ++ bootstrap 模式 Trainer（用于 mean 预测和 rolling_forecast, 但是不需要log_model
+        logger.info("Initializing LogModel and Trainer for bootstrap mode...")
+        trainer   = Trainer(config, data_loader, mean_model, None)
+        components['trainer']   = trainer
 
     # quantile 模式：QuantileTrainer 在 QuantileProcessor.__init__ 内部创建
     # 不需要在此处初始化任何额外组件
@@ -137,7 +142,7 @@ if __name__ == "__main__":
                        help="Logging level")
     # 方法相关配置
     parser.add_argument("--pro-type", type=str, default="probres", required=True, dest="pro_type",
-                       choices=["probres", "quantile"],
+                       choices=["probres", "quantile", "bootstrap"],
                        help="Processing type: probres (probability residuals) or quantile")
     
     # OmegaConf动态参数覆盖
@@ -149,6 +154,8 @@ if __name__ == "__main__":
                        help="Override max_epochs for log_model only")
     parser.add_argument("--seed", type=int, default=None, dest="seed",
                        help="Random seed, Override if have")
+    parser.add_argument("--quantile", type=float, default=0.4, dest="quantile",
+                       help="Override quantile lag, only need when pro-type == quantile ")
     
     args = parser.parse_args()
     main(args)

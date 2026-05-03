@@ -19,7 +19,7 @@ class PathManager:
     
     Args:
         base_dir: 基础目录（项目根目录）
-        pro_type: 处理类型 ('probres' 或 'quantile')
+        pro_type: 处理类型 ('probres' | 'quantile' | 'bootstrap')
     """
     
     def __init__(self, base_dir: str = ".", prob_type: str = "probres"):
@@ -33,6 +33,8 @@ class PathManager:
         # 全局结果文件 - 放在项目根目录下
         if prob_type == "quantile":
             self.global_metrics_file = self.res_dir / "quantile_metrics.json"
+        elif prob_type == "bootstrap":                              # ++ bootstrap 专属
+            self.global_metrics_file = self.res_dir / "bootstrap_metrics.json"
         else:  # probres
             self.global_metrics_file = self.res_dir / "final_metrics.json"
         
@@ -79,13 +81,13 @@ class PathManager:
         mean_train_epoch = mean_model.max_epochs
 
         # 根据pro_type构建实验目录名
-        if self.pro_type == "probres":
+        if self.pro_type in ("probres", "bootstrap"):
             log_model = config.log_model
             log_name = f"log_{log_model.context_length}_{log_model.prediction_length}"
             log_train_epoch = log_model.max_epochs
             exp_name = f"{dataset_tag}_{mean_name}_{log_name}_{mean_train_epoch}_{log_train_epoch}"
         else:  # quantile
-            exp_name = f"{dataset_tag}_{mean_name}_{mean_train_epoch}"
+            exp_name = f"{dataset_tag}_{mean_name}_{mean_train_epoch}_{config.quantile}"
         
         exp_dir = self.res_dir / exp_name
         
@@ -120,7 +122,7 @@ class PathManager:
             config: 实验配置（可选）
         """
         # 组合结果
-        if self.pro_type == "probres":
+        if self.pro_type in ("probres", "bootstrap"):
             # probres保持原有逻辑
             results = {
                 "mean_model_results": filter_metrics(mean_metrics, mean_ts_metrics),
@@ -138,8 +140,9 @@ class PathManager:
         
         
         # 保存到实验目录
-        with open(exp_dir / "metrics.json", 'w') as f:
-            json.dump(results, f, indent=2)
+        if self.pro_type in ("probres", "quantile"):
+            with open(exp_dir / "metrics.json", 'w') as f:
+                json.dump(results, f, indent=2)
         
         # 更新全局结果文件
         self.update_global_metrics(exp_dir.name, results, config)
@@ -170,7 +173,7 @@ class PathManager:
             # "final_model_results": results.get("final_model_results", {}),
         }
         
-        if self.pro_type == "probres":
+        if self.pro_type in ("probres", "bootstrap"):
             record["mean_model_results"] = results.get("mean_model_results", {})
             record["final_model_results"] = results.get("final_model_results", {})
             

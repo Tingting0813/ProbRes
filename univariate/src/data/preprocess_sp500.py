@@ -170,8 +170,8 @@ class SP500Preprocessor:
         
         logger.info(f"发现 {len(csv_files)} 个CSV文件")
         
-        # 用于存储所有数据（如果需要创建ALL类别）
-        all_data = []
+        # 收集所有成功处理的 (ticker, df) 供 ALL 目录使用
+        all_data: List[Tuple[str, pd.DataFrame]] = []
         
         # 处理每个CSV文件
         for csv_file in csv_files:
@@ -213,34 +213,25 @@ class SP500Preprocessor:
                 
                 # 添加到all_data
                 if create_all_category:
-                    df_processed['ticker'] = ticker
-                    all_data.append(df_processed)
+                    all_data.append((ticker, df_processed))
                 
             except Exception as e:
                 logger.error(f"✗ {ticker}: 处理失败 - {e}")
                 self.stats['failed_files'] += 1
                 continue
         
-        # 创建ALL类别（包含所有数据）
+        # 创建ALL类别（每只股票单独保存，与其他分类一致）
         if create_all_category and len(all_data) > 0:
-            all_df = pd.concat(all_data, ignore_index=True)
-            
-            # 按date和ticker排序
-            all_df = all_df.sort_values(['date', 'ticker']).reset_index(drop=True)
-            
-            # 只保留date和log_returns列
-            all_df_clean = all_df[['date', 'log_returns']].copy()
-            
             output_all_dir = self.output_dir / 'ALL'
             output_all_dir.mkdir(parents=True, exist_ok=True)
-            
-            output_all_file = output_all_dir / 'all_stocks.csv'
-            all_df_clean.to_csv(output_all_file, index=False)
-            
+
+            for ticker, df_out in all_data:
+                output_file = output_all_dir / f"{ticker}_data.csv"
+                df_out.to_csv(output_file, index=False)
+
             self.stats['by_gics']['ALL'] = len(all_data)
-            
-            logger.info(f"\n✓ 创建ALL类别: {len(all_df)} 行数据")
-            logger.info(f"  文件: {output_all_file.relative_to(self.output_dir)}")
+            logger.info(f"\n✓ 创建ALL类别: {len(all_data)} 只股票，每只单独保存")
+            logger.info(f"  目录: {output_all_dir.relative_to(self.output_dir)}")
         
         # 打印统计信息
         self._print_statistics()

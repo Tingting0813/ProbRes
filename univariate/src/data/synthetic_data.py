@@ -31,7 +31,7 @@ class SyntheticDataset(Dataset):
     """
     
     # 支持的模型类型
-    SUPPORTED_MODELS = {'garch', 'arch'}
+    SUPPORTED_MODELS = {'garch', 'arch', 'garch_m'}
     
     def __init__(self, config: DictConfig):
         """
@@ -72,6 +72,23 @@ class SyntheticDataset(Dataset):
                 omega: 5
                 alphas: [0.1, 0.15, 0.2, 0.25]
                 mu: 0
+            方案3 - GARCH-in-Mean 
+            dataset:
+                name: "synthetic_garch_m11"
+                regen: False
+                freq: "h"
+                seed: 1
+                split:
+                    train_ratio: 0.9
+                garch_m:
+                    name: "garch_m_1_1"
+                    burn_in: 30
+                    n_obs: 2400
+                    omega: 10
+                    alpha: 0.3
+                    beta: 0.5
+                    lambda: 0.5      # 风险溢价参数
+                    mu: 0
         """
         # 从配置中读取通用参数
         self._load_common_config(config)
@@ -164,6 +181,7 @@ class SyntheticDataset(Dataset):
                 f"支持的模型: {self.SUPPORTED_MODELS}\n"
                 f"数据集名称应包含模型标识符，例如：\n"
                 f"  - 'synthetic_garch11' → garch 模型\n"
+                f"  - 'synthetic_garch_m11_tail' → garch 模型\n"
                 f"  - 'synthetic_arch4' → arch 模型"
             )
         
@@ -178,6 +196,8 @@ class SyntheticDataset(Dataset):
             self._load_garch_config()
         elif self.model_type == 'arch':
             self._load_arch_config()
+        elif self.model_type == 'garch_m':
+            self._load_garch_m_config()
         
         self.save_data_file = self.dataset_dir / self.saving_file_name
         print(f"save_data_file: {self.save_data_file}")
@@ -205,6 +225,31 @@ class SyntheticDataset(Dataset):
         print(f"  beta: {self.beta}")
         print(f"  mu: {self.mu}")
     
+    def _load_garch_m_config(self) -> None:
+        """加载GARCH-in-Mean(1,1)模型配置"""
+        self.model_name = self.model_config.get('name', 'garch_m_1_1')
+        self.burn_in = self.model_config.get('burn_in', 30)
+        self.n_obs = self.model_config.get('n_obs', 100 * 24)
+        self.omega = self.model_config.get('omega', 10)
+        self.alpha = self.model_config.get('alpha', 0.3)
+        self.beta = self.model_config.get('beta', 0.5)
+        self.mu = self.model_config.get('mu', 0)
+        self.lambda_param = self.model_config.get('lambda', 0.5)  # 风险溢价参数
+        
+        self.n_total = self.burn_in + self.n_obs
+        
+        self.saving_file_name = f'{self.model_name}_{self.seed}_{self.n_obs}_{self.alpha}_{self.beta}_{self.lambda_param}_{self.omega}.csv'
+        
+        print(f"\n【GARCH-in-Mean(1,1) 参数】")
+        print(f"  模型名称: {self.model_name}")
+        print(f"  Burn-in: {self.burn_in}")
+        print(f"  观测数: {self.n_obs}")
+        print(f"  omega: {self.omega}")
+        print(f"  alpha: {self.alpha}")
+        print(f"  beta: {self.beta}")
+        print(f"  lambda (风险溢价): {self.lambda_param}")
+        print(f"  mu: {self.mu}")
+
     # def _load_arch_config(self) -> None:
     #     """加载ARCH(p)模型配置"""
     #     self.model_name = self.model_config.get('name', 'arch_4')
@@ -254,6 +299,8 @@ class SyntheticDataset(Dataset):
             self._validate_garch()
         elif self.model_type == 'arch':
             self._validate_arch()
+        elif self.model_type == 'garch_m':
+            self._validate_garch_m()
     
     def _validate_garch(self) -> None:
         """验证GARCH参数"""
@@ -285,6 +332,23 @@ class SyntheticDataset(Dataset):
                 f"sum(alphas) 必须小于1（平稳性条件），当前值: {sum(self.alphas)}"
             )
     
+    def _validate_garch_m(self) -> None:
+        """验证GARCH-in-Mean参数"""
+        if not (0 < self.alpha < 1):
+            raise ValueError(f"alpha 必须在(0,1)之间，当前值: {self.alpha}")
+        
+        if not (0 < self.beta < 1):
+            raise ValueError(f"beta 必须在(0,1)之间，当前值: {self.beta}")
+        
+        if self.alpha + self.beta >= 1:
+            raise ValueError(
+                f"alpha + beta 必须小于1（平稳性条件），当前值: {self.alpha + self.beta}"
+            )
+        
+        # lambda 可以是任意实数（通常为正表示风险溢价）
+        if not isinstance(self.lambda_param, (int, float)):
+            raise ValueError(f"lambda 必须是数值，当前值: {self.lambda_param}")
+    
     def _generate_series(self) -> Tuple[np.ndarray, np.ndarray]:
         """
         根据模型类型生成时间序列
@@ -298,6 +362,8 @@ class SyntheticDataset(Dataset):
             return self._generate_garch_series()
         elif self.model_type == 'arch':
             return self._generate_arch_series()
+        elif self.model_type == 'garch_m':
+            return self._generate_garch_m_series()
         else:
             raise ValueError(f"未知模型类型: {self.model_type}")
     
@@ -346,6 +412,56 @@ class SyntheticDataset(Dataset):
         
         return returns_clean, sigma2_clean
     
+    def _generate_garch_m_series(self) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        生成GARCH-in-Mean(1,1)时间序列
+        
+        GARCH-in-Mean模型方程：
+        - returns[t] = mu + lambda * sigma2[t] + sqrt(sigma2[t]) * epsilon[t]
+        - sigma2[t] = omega + alpha * returns[t-1]^2 + beta * sigma2[t-1]
+        
+        其中 lambda 是风险溢价参数，表示波动率对收益的影响
+        
+        Returns:
+        --------
+        tuple
+            (returns, sigma2) 两个数组，都已去除burn_in部分
+        """
+        # 初始化数组
+        returns = np.zeros(self.n_total)
+        sigma2 = np.zeros(self.n_total)
+        
+        # 生成误差项（使用t分布以捕捉厚尾特性）
+        df = 5  # 自由度
+        epsilon = np.random.standard_t(df, size=self.n_total)
+        # 标准化方差为1
+        epsilon = epsilon / np.sqrt(df / (df - 2))
+        
+        # 初始条件：无条件方差
+        sigma2[0] = self.omega / (1 - self.alpha - self.beta)
+        print(f'wadsfjdlksf 999 {sigma2[0]}')
+        # # ★ 关键修复：初始化第一个观测值
+        # returns[0] = self.mu + self.lambda_param * sigma2[0] + np.sqrt(sigma2[0]) * epsilon[0]
+        
+        # 生成GARCH-in-Mean序列
+        for t in range(1, self.n_total):
+            # 条件方差方程
+            sigma2[t] = self.omega + self.alpha * (returns[t-1]**2) + self.beta * sigma2[t-1]
+            
+            # 确保方差为正
+            sigma2[t] = max(sigma2[t], 1e-8)
+            
+            # 均值方程：包含风险溢价项 lambda * sigma2[t]
+            returns[t] = self.mu + self.lambda_param * sigma2[t] + np.sqrt(sigma2[t]) * epsilon[t]
+        
+        # 去除burn_in部分
+        returns_clean = returns[self.burn_in:]
+        sigma2_clean = sigma2[self.burn_in:]
+        print(f'wadsfjdlksf {returns_clean[:10]}')
+        print(f'wadsfjdlksf 2 {sigma2_clean[:10]}')
+        
+        return returns_clean, sigma2_clean
+
     def _generate_arch_series(self) -> Tuple[np.ndarray, np.ndarray]:
         """
         生成ARCH(p)时间序列
