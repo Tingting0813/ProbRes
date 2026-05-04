@@ -35,6 +35,8 @@ class PathManager:
             self.global_metrics_file = self.res_dir / "quantile_metrics.json"
         elif prob_type == "bootstrap":                              # ++ bootstrap 专属
             self.global_metrics_file = self.res_dir / "bootstrap_metrics.json"
+        elif prob_type == "cqr":                                      # 新增
+            self.global_metrics_file = self.res_dir / "cqr_metrics.json"
         else:  # probres
             self.global_metrics_file = self.res_dir / "final_metrics.json"
         
@@ -44,8 +46,10 @@ class PathManager:
         # 实验结果子目录 - 根据pro_type分别放置在res下
         if prob_type == "quantile":
             self.res_dir = self.res_dir / "quantile"
-        else:  # probres
-            self.res_dir = self.res_dir
+        elif prob_type == "cqr":
+            self.res_dir = self.res_dir / "cqr"
+        # else:  # probres
+        #     self.res_dir = self.res_dir
         
         self.res_dir.mkdir(parents=True, exist_ok=True)
         
@@ -86,6 +90,8 @@ class PathManager:
             log_name = f"log_{log_model.context_length}_{log_model.prediction_length}"
             log_train_epoch = log_model.max_epochs
             exp_name = f"{dataset_tag}_{mean_name}_{log_name}_{mean_train_epoch}_{log_train_epoch}"
+        if self.pro_type == "cqr":
+            exp_name = f"{dataset_tag}_{mean_name}_{mean_train_epoch}_{config.cqr.alpha}_{config.cqr.cal_ratio}"
         else:  # quantile
             exp_name = f"{dataset_tag}_{mean_name}_{mean_train_epoch}_{config.quantile}"
         
@@ -126,6 +132,11 @@ class PathManager:
             # probres保持原有逻辑
             results = {
                 "mean_model_results": filter_metrics(mean_metrics, mean_ts_metrics),
+                "final_model_results": filter_metrics(final_metrics, final_ts_metrics),
+            }
+        elif self.pro_type == "cqr":
+            results = {
+                "uncalibrated_results": filter_metrics(mean_metrics, mean_ts_metrics),
                 "final_model_results": filter_metrics(final_metrics, final_ts_metrics),
             }
         else:  # quantile
@@ -183,6 +194,19 @@ class PathManager:
                     "mean_model_type": config['mean_model']['model_type'],
                     "mean_config": f"{config['mean_model']['context_length']}-{config['mean_model']['prediction_length']}",
                     "log_config": f"{config['log_model']['context_length']}-{config['log_model']['prediction_length']}"
+                }
+        elif self.pro_type == "cqr":
+            record["uncalibrated_results"] = results.get("uncalibrated_results", {})
+            record["final_model_results"] = results.get("final_model_results", {})
+            if config:
+                record["config_summary"] = {
+                    "mean_model_type": config['mean_model']['model_type'],
+                    "mean_config": (
+                        f"{config['mean_model']['context_length']}-"
+                        f"{config['mean_model']['prediction_length']}"
+                    ),
+                    "cqr_alpha": config.get('cqr', {}).get('alpha', 0.1),
+                    "cqr_cal_ratio": config.get('cqr', {}).get('cal_ratio', 0.2),
                 }
         else:  # quantile
             record["mean_model_results"] = results.get("mean_model_results", {})

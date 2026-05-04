@@ -59,6 +59,13 @@ class MeanModel:
             else:
                 ValueError(f"Invalid quantile: {q_lag} try to add more quantiles here")
             return QuantileOutput(quantiles=quantiles)
+        elif pro_type == 'cqr':
+            alpha = float(self.config.get('cqr', {}).get('alpha', 0.1))
+            lo = round(alpha / 2.0, 6)
+            hi = round(1.0 - alpha / 2.0, 6)
+            quantiles = [lo, 0.5, hi]
+            logger.info(f"[CQR] QuantileOutput quantiles={quantiles}")
+            return QuantileOutput(quantiles=quantiles)
         else:
             # probres 模式保持原有默认行为（StudentTOutput / NormalOutput 等）
             return None   # None 表示使用 Estimator 默认值
